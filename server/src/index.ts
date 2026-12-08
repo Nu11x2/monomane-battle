@@ -1,27 +1,25 @@
 import { createServer } from "node:http";
 import { Server } from "socket.io";
+import type { ClientToServerEvents, ServerToClientEvents } from "../../shared/types.js";
+import { RoomSocket } from "./sockets/RoomSocket.js";
 
-const PORT = 3001;
+const port = Number(process.env.PORT ?? "3000");
+const clientOrigin = process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
 
-const httpServer = createServer((_req, res) => {
-  res.writeHead(200, {
-    "Content-Type": "text/plain; charset=utf-8"
-  });
-  res.end("Monomane Battle Server");
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error("PORT must be an integer between 1 and 65535");
+}
+
+const httpServer = createServer();
+const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
+  cors: { origin: clientOrigin },
 });
-
-const io = new Server(httpServer);
 
 io.on("connection", (socket) => {
-  console.log("Connected:", socket.id);
-
-  socket.emit("server:hello", "接続成功！");
-
-  socket.on("disconnect", () => {
-    console.log("Disconnected:", socket.id);
-  });
+  const roomSocket = new RoomSocket(socket, io);
+  roomSocket.register();
 });
 
-httpServer.listen(PORT, "127.0.0.1", () => {
-  console.log(`Server running on port ${PORT}`);
+httpServer.listen(port, () => {
+  console.log(`Socket.IO server listening on port ${port}`);
 });
