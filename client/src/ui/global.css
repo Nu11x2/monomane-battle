@@ -1,0 +1,19 @@
+* { box-sizing: border-box; }
+:root { font-family: system-ui, -apple-system, "Hiragino Sans", "Yu Gothic", sans-serif; color: #142338; background: #f2f5fa; font-synthesis: none; }
+body { margin: 0; min-width: 280px; min-height: 100vh; }
+#root { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.screen { width: min(100%, 440px); border: 1px solid #334963; border-radius: 12px; background: #fff; overflow: hidden; }
+.screen-header { margin: 0; padding: 12px 20px; background: #243b55; color: white; font-size: 1rem; font-weight: 700; }
+.screen-body { display: flex; flex-direction: column; gap: 18px; padding: 28px; }
+.screen-body h1, .screen-body h2, .screen-body p { margin: 0; }
+button, input { font: inherit; }
+button { min-height: 46px; padding: 10px 16px; border: 1px solid transparent; border-radius: 8px; font-weight: 700; cursor: pointer; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+button:focus-visible, input:focus-visible { outline: 3px solid #ed9f24; outline-offset: 3px; }
+.primary { color: #fff; background: #176ac5; }
+.secondary { color: #155b9e; background: #fff; border-color: #176ac5; }
+.back { background: transparent; color: #405673; }
+.button-stack { display: flex; flex-direction: column; gap: 14px; }
+.notice { font-size: .9rem; text-align: center; }
+.error { color: #a32323; background: #fff0f0; padding: 10px; border-radius: 6px; }
+.status-strip { background: #e5ebf4; padding: 10px; border-radius: 6px; text-align: center; font-weight: 600; }

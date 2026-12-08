@@ -1,0 +1,4 @@
+.waiting-view h2 { text-align: center; }
+.players { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.player-card { display: grid; justify-items: center; gap: 8px; border: 1px solid #b5c2d3; border-radius: 8px; padding: 16px 8px; }
+.player-card svg { color: #287acb; }

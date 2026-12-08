@@ -1,0 +1,4 @@
+.room-view label { font-weight: 700; }
+.room-view input { width: 100%; padding: 12px; border: 1px solid #8c9db0; border-radius: 7px; font-size: 1.2rem; }
+.room-code-display { display: flex; flex-direction: column; gap: 12px; text-align: center; }
+.invite-code { display: block; padding: 10px; border-radius: 8px; background: #cee4ff; font-size: clamp(2rem, 9vw, 3rem); font-weight: 800; letter-spacing: .12em; font-variant-numeric: tabular-nums; }

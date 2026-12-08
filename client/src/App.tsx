@@ -1,35 +1,35 @@
-import { useEffect, useState } from "react";
-import { io } from "socket.io-client";
+import { useEffect, useRef, useState } from "react";
+import { observer } from "mobx-react-lite";
+import { roomVM } from "./viewmodels/RoomViewModel";
+import { TitleView } from "./views/TitleView";
+import { RoomView } from "./views/RoomView";
+import { WaitingView } from "./views/WaitingView";
 
-function App() {
-  const [status, setStatus] = useState("接続中...");
+type Screen = "title" | "choice" | "input";
+
+const App = observer(function App() {
+  const [screen, setScreen] = useState<Screen>("title");
+  const { isJoined, isConnected, playerCount } = roomVM;
+  const previous = useRef({ isJoined, isConnected });
 
   useEffect(() => {
-    const socket = io();
-
-    socket.on("server:hello", (message: string) => {
-      setStatus(message);
-    });
-
-    socket.on("connect_error", (error) => {
-      setStatus(`接続エラー: ${error.message}`);
-    });
-
-    socket.on("disconnect", () => {
-      setStatus("切断されました");
-    });
-
-    return () => {
-      socket.disconnect();
-    };
+    roomVM.start();
+    return () => roomVM.dispose();
   }, []);
 
-  return (
-    <main>
-      <h1>Monomane Battle</h1>
-      <p>{status}</p>
-    </main>
-  );
-}
+  useEffect(() => {
+    if ((previous.current.isJoined && !isJoined) ||
+        (previous.current.isConnected && !isConnected)) {
+      setScreen("choice");
+    }
+    previous.current = { isJoined, isConnected };
+  }, [isJoined, isConnected]);
+
+  if (isJoined && playerCount === 2) return <WaitingView />;
+  if (isJoined && playerCount === 1) return <RoomView mode="display" />;
+  if (screen === "title") return <TitleView onPlay={() => setScreen("choice")} />;
+  return <RoomView mode={screen} onSearch={() => setScreen("input")}
+    onBack={() => setScreen(screen === "input" ? "choice" : "title")} />;
+});
 
 export default App;
