@@ -1,7 +1,22 @@
 {
-  "name": "@monomane-battle/shared",
+  "name": "@monomane/shared",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "types": "./types.ts"
+  "main": "./dist/types.js",
+  "types": "./dist/types.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types.d.ts",
+      "import": "./dist/types.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc"
+  },
+  "devDependencies": {
+    "@monomane/shared": "1.0.0",
+    "typescript": "^5.9.0"
+  }
 }
+

@@ -1,25 +1,58 @@
 import { createServer } from "node:http";
+import { existsSync } from "node:fs";
+
 import { Server } from "socket.io";
-import type { ClientToServerEvents, ServerToClientEvents } from "../../shared/types.js";
+
+import type {
+  ClientToServerEvents,
+  ServerToClientEvents,
+} from "@monomane/shared";
+
 import { RoomSocket } from "./sockets/RoomSocket.js";
 
-const port = Number(process.env.PORT ?? "3000");
-const clientOrigin = process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
-
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  throw new Error("PORT must be an integer between 1 and 65535");
+// server/.env が存在する場合は読み込む
+if (existsSync(".env")) {
+  process.loadEnvFile(".env");
 }
 
+// ポート番号
+const PORT = Number(process.env.PORT ?? 3000);
+
+// 接続を許可するクライアントのURL
+const CLIENT_ORIGIN =
+  process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
+
+// HTTPサーバーを作成する
 const httpServer = createServer();
-const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
-  cors: { origin: clientOrigin },
+
+// Socket.IOサーバーを作成する
+const io = new Server<
+  ClientToServerEvents,
+  ServerToClientEvents
+>(httpServer, {
+  cors: {
+    origin: CLIENT_ORIGIN,
+    methods: ["GET", "POST"],
+  },
 });
 
+// クライアントが接続したときの処理
 io.on("connection", (socket) => {
+  console.log(`クライアントが接続しました: ${socket.id}`);
+
+  // 接続ごとにRoomSocketを作成する
   const roomSocket = new RoomSocket(socket, io);
+
+  // 通信イベントを登録する
   roomSocket.register();
+
+  // クライアントが切断したとき
+  socket.on("disconnect", (reason) => {
+    console.log(`クライアントが切断しました: ${reason}`);
+  });
 });
 
-httpServer.listen(port, () => {
-  console.log(`Socket.IO server listening on port ${port}`);
+// サーバーを起動する
+httpServer.listen(PORT, () => {
+  console.log(`サーバーが起動しました: http://localhost:${PORT}`);
 });

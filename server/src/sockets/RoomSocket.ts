@@ -1,19 +1,31 @@
 import type { Server, Socket } from "socket.io";
+
 import type {
-  ClientToServerEvents, ServerToClientEvents, CreateRoomCallback,
-  JoinRoomRequest, JoinRoomCallback, LeaveRoomCallback, RoomState,
-  CreateRoomResponse, JoinRoomResponse,
-} from "../../../shared/types.js";
-import { roomService, type LeaveResult } from "../services/RoomService.js";
+  ClientToServerEvents,
+  ServerToClientEvents,
+  CreateRoomCallback,
+  JoinRoomCallback,
+  LeaveRoomCallback,
+  JoinRoomRequest,
+  RoomState,
+} from "@monomane/shared";
+
+import { roomService, RoomService } from "../services/RoomService.js";
 
 export class RoomSocket {
-  private readonly service = roomService;
-
   constructor(
-    private readonly socket: Socket<ClientToServerEvents, ServerToClientEvents>,
-    private readonly io: Server<ClientToServerEvents, ServerToClientEvents>,
+    private readonly socket: Socket<
+      ClientToServerEvents,
+      ServerToClientEvents
+    >,
+    private readonly io: Server<
+      ClientToServerEvents,
+      ServerToClientEvents
+    >,
+    private readonly service: RoomService = roomService
   ) {}
 
+  // イベントを登録する
   register(): void {
     this.socket.on("room:create", this.receiveCreateRoom);
     this.socket.on("room:join", this.receiveJoinRoom);
@@ -21,63 +33,95 @@ export class RoomSocket {
     this.socket.on("disconnect", this.receiveDisconnect);
   }
 
-  private receiveCreateRoom = async (reply: CreateRoomCallback): Promise<void> => {
-    if (typeof reply !== "function") return;
-    let result: CreateRoomResponse;
-    try {
-      result = this.service.generateRoom(this.socket.id);
-      if (result.success) await this.socket.join(result.roomCode);
-    } catch {
-      result = { success: false, error: "ROOM_CREATE_FAILED" };
-    }
-    reply(result);
-  };
-
-  private receiveJoinRoom = async (
-    data: JoinRoomRequest, reply: JoinRoomCallback,
+  // 部屋作成イベント
+  private receiveCreateRoom = async (
+    cb: CreateRoomCallback
   ): Promise<void> => {
-    if (typeof reply !== "function") return;
-    let result: JoinRoomResponse;
+    if (typeof cb !== "function") return;
+
     try {
-      result = this.service.joinRoom(data, this.socket.id);
-      if (result.success) await this.socket.join(result.roomCode);
+      const result = this.service.generateRoom(this.socket.id);
+
+      if (result.success) {
+        await this.socket.join(result.roomCode);
+      }
+
+      cb(result);
     } catch {
-      result = { success: false, error: "INTERNAL_ERROR" };
-    }
-    // 要求者への応答を先に送り、成功時のみ対象の部屋へ通知する。
-    reply(result);
-    if (result.success) {
-      this.broadcastRoomUpdated({
-        roomCode: result.roomCode, playerCount: result.playerCount,
+      cb({
+        success: false,
+        error: "INTERNAL_ERROR",
       });
     }
   };
 
-  private receiveLeaveRoom = async (reply: LeaveRoomCallback): Promise<void> => {
-    if (typeof reply !== "function") return;
-    let result: LeaveResult;
+  // 部屋参加イベント
+  private receiveJoinRoom = async (
+    data: JoinRoomRequest,
+    cb: JoinRoomCallback
+  ): Promise<void> => {
+    if (typeof cb !== "function") return;
+
     try {
-      result = this.service.leaveRoom(this.socket.id);
-      if (result.roomCode !== null) await this.socket.leave(result.roomCode);
+      const result = this.service.joinRoom(data, this.socket.id);
+
+      if (!result.success) {
+        cb(result);
+        return;
+      }
+
+      await this.socket.join(result.roomCode);
+
+      cb(result);
+
+      this.broadcastRoomUpdated({
+        roomCode: result.roomCode,
+        playerCount: result.playerCount,
+      });
     } catch {
-      reply({ success: false, error: "INTERNAL_ERROR" });
-      return;
+      cb({
+        success: false,
+        error: "INTERNAL_ERROR",
+      });
     }
-    reply({ success: true });
-    if (result.remaining !== null) this.broadcastRoomUpdated(result.remaining);
   };
 
-  private receiveDisconnect = (): void => {
-    // Socket.IO 側では disconnect 時に通信グループから自動退出済み。
+  // 部屋退出イベント
+  private receiveLeaveRoom = async (
+    cb: LeaveRoomCallback
+  ): Promise<void> => {
+    if (typeof cb !== "function") return;
+
     try {
-      const result = this.service.disconnectPlayer(this.socket.id);
-      if (result.remaining !== null) this.broadcastRoomUpdated(result.remaining);
-    } catch (error) {
-      // 切断には応答先が存在しない。
-      console.error("Room cleanup failed:", error);
+      const result = this.service.leaveRoom(this.socket.id);
+
+      if (result.roomCode !== null) {
+        await this.socket.leave(result.roomCode);
+      }
+
+      cb({ success: true });
+
+      if (result.remaining !== null) {
+        this.broadcastRoomUpdated(result.remaining);
+      }
+    } catch {
+      cb({
+        success: false,
+        error: "INTERNAL_ERROR",
+      });
     }
   };
 
+  // 切断イベント
+  private receiveDisconnect = (): void => {
+    const result = this.service.disconnectPlayer(this.socket.id);
+
+    if (result.remaining !== null) {
+      this.broadcastRoomUpdated(result.remaining);
+    }
+  };
+
+  // 部屋の参加人数変更を通知する
   private broadcastRoomUpdated(state: RoomState): void {
     this.io.to(state.roomCode).emit("room:updated", state);
   }
