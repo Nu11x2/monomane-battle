@@ -1,89 +1,277 @@
 
 import { describe, expect, it } from "vitest";
 import { RoomRepository } from "../../src/repositories/RoomRepository.js";
-import type { Room } from "@monomane/shared";
+import { GameRepository } from "../../src/repositories/GameRepository.js";
+import { GameService } from "../../src/services/GameService.js";
+import { RoomService } from "../../src/services/RoomService.js";
 
-describe("RoomRepository", () => {
-  // 各テストで新しいRepositoryを使用する
-  const createRepository = () => new RoomRepository();
+describe("RoomService", () => {
+  const createService = () => {
+    const repository = new RoomRepository();
+    const gameRepository = new GameRepository();
+    const gameService = new GameService(gameRepository);
+    const service = new RoomService(repository, gameService);
 
-  const createRoom = (roomCode: string): Room => ({
-    roomCode,
-    players: [{ id: "player_A" }],
+    return { repository, service };
+  };
+
+  // テスト用の部屋を作成し、部屋コードを返す
+  const createRoom = (service: RoomService, socketId: string): string => {
+    const result = service.generateRoom(socketId);
+
+    if (!result.success) {
+      throw new Error("テスト用の部屋を作成できませんでした");
+    }
+
+    return result.roomCode;
+  };
+
+  // B07：6桁の部屋コードを生成
+  it("6桁の数字の部屋コードを生成できる", () => {
+    const { service } = createService();
+
+    const result = service.generateRoom("player_A");
+
+    expect(result.success).toBe(true);
+
+    if (result.success) {
+      expect(result.roomCode).toMatch(/^\d{6}$/);
+      expect(result.playerCount).toBe(1);
+    }
   });
 
-  // B01：部屋の保存
-  it("部屋を保存できる", () => {
-    const repository = createRepository();
-    const room = createRoom("067183");
+  // B08：複数の部屋に異なるコードを割り当てる
+  it("複数の部屋に異なる部屋コードを割り当てる", () => {
+    const { service } = createService();
 
-    repository.save(room);
+    const codeA = createRoom(service, "player_A");
+    const codeB = createRoom(service, "player_B");
 
-    expect(repository.find("067183")).toEqual(room);
+    expect(codeA).not.toBe(codeB);
   });
 
-  // B02：部屋の取得
-  it("保存した部屋を取得できる", () => {
-    const repository = createRepository();
-    const room = createRoom("067183");
+  // B09：部屋を作成したプレイヤーを登録
+  it("部屋を作成したプレイヤーを登録する", () => {
+    const { repository, service } = createService();
 
-    repository.save(room);
+    const result = service.generateRoom("player_A");
 
-    expect(repository.find("067183")).toEqual(room);
+    expect(result.success).toBe(true);
+
+    if (result.success) {
+      const room = repository.find(result.roomCode);
+
+      expect(room?.players).toEqual([
+        {
+          id: "player_A",
+          playerNumber: 1,
+          isReady: false,
+        },
+      ]);
+
+      expect(room?.phase).toBe("waiting");
+      expect(room?.gameId).toBeNull();
+    }
   });
 
-  // B03：部屋の更新
-  it("同じ部屋コードで保存すると部屋の情報が更新される", () => {
-    const repository = createRepository();
+  // B10：2人目のプレイヤーが参加
+  it("既存の部屋に2人目のプレイヤーが参加できる", () => {
+    const { repository, service } = createService();
 
-    const room: Room = createRoom("067183");
-    repository.save(room);
+    const roomCode = createRoom(service, "player_A");
+    const result = service.joinRoom({ roomCode }, "player_B");
 
-    room.players.push({ id: "player_B" });
-    repository.save(room);
+    expect(result).toEqual({
+      success: true,
+      playerNumber: 2,
+      roomCode,
+      playerCount: 2,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+    });
 
-    expect(repository.find("067183")?.players).toHaveLength(2);
+    expect(repository.find(roomCode)?.players).toHaveLength(2);
   });
 
-  // B04：部屋の削除
-  it("部屋を削除できる", () => {
-    const repository = createRepository();
-    const room = createRoom("067183");
+  // B11：存在しない部屋への参加
+  it("存在しない部屋には参加できない", () => {
+    const { service } = createService();
 
-    repository.save(room);
-    repository.delete("067183");
+    const result = service.joinRoom(
+      { roomCode: "999999" },
+      "player_A"
+    );
 
-    expect(repository.find("067183")).toBeUndefined();
+    expect(result).toEqual({
+      success: false,
+      error: "ROOM_NOT_FOUND",
+    });
   });
 
-  // B05：部屋の存在確認
-  it("部屋が存在するか確認できる", () => {
-    const repository = createRepository();
+  // B12：満員の部屋への参加
+  it("2人いる部屋には3人目が参加できない", () => {
+    const { service } = createService();
 
-    repository.save(createRoom("067183"));
+    const roomCode = createRoom(service, "player_A");
+    service.joinRoom({ roomCode }, "player_B");
 
-    expect(repository.exists("067183")).toBe(true);
-    expect(repository.exists("999999")).toBe(false);
+    const result = service.joinRoom({ roomCode }, "player_C");
+
+    expect(result).toEqual({
+      success: false,
+      error: "ROOM_FULL",
+    });
   });
 
-  // B06：Socket IDから所属部屋を検索
-  it("Socket IDから所属している部屋を取得できる", () => {
-    const repository = createRepository();
-    const room = createRoom("067183");
+  // B13：同じ部屋への再参加
+  it("同じプレイヤーが同じ部屋に再参加しても重複登録されない", () => {
+    const { repository, service } = createService();
 
-    repository.save(room);
+    const roomCode = createRoom(service, "player_A");
+    service.joinRoom({ roomCode }, "player_B");
 
-    expect(repository.findBySocketId("player_A")).toEqual(room);
-    expect(repository.findBySocketId("player_B")).toBeUndefined();
+    const result = service.joinRoom({ roomCode }, "player_B");
+
+    expect(result.success).toBe(true);
+    expect(repository.find(roomCode)?.players).toHaveLength(2);
   });
 
-  // 部屋数の確認
-  it("保存されている部屋の数を取得できる", () => {
-    const repository = createRepository();
+  // B14：不正な部屋コード
+  it.each([
+    "",
+    "12345",
+    "1234567",
+    "abcdef",
+    123456,
+    null,
+    undefined,
+  ])("不正な部屋コードを拒否する（%s）", (roomCode) => {
+    const { service } = createService();
 
-    repository.save(createRoom("067183"));
-    repository.save(createRoom("123456"));
+    const result = service.joinRoom({ roomCode }, "player_A");
 
-    expect(repository.size()).toBe(2);
+    expect(result).toEqual({
+      success: false,
+      error: "INVALID_ROOM_CODE",
+    });
+  });
+
+  // B15：別の部屋に所属しているプレイヤーの参加
+  it("別の部屋に所属しているプレイヤーは参加できない", () => {
+    const { service } = createService();
+
+    const roomCodeA = createRoom(service, "player_A");
+    const roomCodeB = createRoom(service, "player_B");
+
+    const result = service.joinRoom(
+      { roomCode: roomCodeB },
+      "player_A"
+    );
+
+    expect(result).toEqual({
+      success: false,
+      error: "ALREADY_IN_ROOM",
+    });
+  });
+
+  // B16：部屋を作成済みのプレイヤーが再度作成
+  it("同じプレイヤーが再度部屋を作成しても既存の部屋を返す", () => {
+    const { repository, service } = createService();
+
+    const first = service.generateRoom("player_A");
+    const second = service.generateRoom("player_A");
+
+    expect(first.success).toBe(true);
+    expect(second).toEqual(first);
+    expect(repository.size()).toBe(1);
+  });
+
+  // B17：1人が退出した場合
+  it("1人が退出すると残ったプレイヤー1人の部屋になる", () => {
+    const { repository, service } = createService();
+
+    const roomCode = createRoom(service, "player_A");
+    service.joinRoom({ roomCode }, "player_B");
+
+    const result = service.leaveRoom("player_B");
+
+    expect(result.roomCode).toBe(roomCode);
+    expect(result.remaining).toEqual({
+      roomCode,
+      playerCount: 1,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+    });
+
+    expect(repository.find(roomCode)?.players).toEqual([
+      {
+        id: "player_A",
+        playerNumber: 1,
+        isReady: false,
+      },
+    ]);
+  });
+
+  // B18：最後のプレイヤーが退出した場合
+  it("最後のプレイヤーが退出すると部屋を削除する", () => {
+    const { repository, service } = createService();
+
+    const roomCode = createRoom(service, "player_A");
+
+    const result = service.leaveRoom("player_A");
+
+    expect(result.roomCode).toBe(roomCode);
+    expect(result.remaining).toBeNull();
+    expect(repository.exists(roomCode)).toBe(false);
+  });
+
+  // B19：所属していないプレイヤーの退出
+  it("部屋に所属していないプレイヤーが退出しても状態は変わらない", () => {
+    const { repository, service } = createService();
+
+    const roomCode = createRoom(service, "player_A");
+
+    const result = service.leaveRoom("player_B");
+
+    expect(result).toEqual({
+      roomCode: null,
+      remaining: null,
+    });
+
+    expect(repository.exists(roomCode)).toBe(true);
+  });
+
+  // B20：切断したプレイヤーの後処理
+  it("プレイヤーが切断すると部屋から退出する", () => {
+    const { repository, service } = createService();
+
+    const roomCode = createRoom(service, "player_A");
+    service.joinRoom({ roomCode }, "player_B");
+
+    const result = service.disconnectPlayer("player_B");
+
+    expect(result).toEqual({
+      roomCode,
+      remaining: {
+        roomCode,
+        playerCount: 1,
+        player1Ready: false,
+        player2Ready: false,
+        phase: "waiting",
+        gameId: null,
+      },
+    });
+
+    expect(repository.find(roomCode)?.players).toEqual([
+      {
+        id: "player_A",
+        playerNumber: 1,
+        isReady: false,
+      },
+    ]);
   });
 });

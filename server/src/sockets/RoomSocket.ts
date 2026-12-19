@@ -1,3 +1,4 @@
+
 import type { Server, Socket } from "socket.io";
 
 import type {
@@ -6,11 +7,13 @@ import type {
   CreateRoomCallback,
   JoinRoomCallback,
   LeaveRoomCallback,
+  ReadyCallback,
   JoinRoomRequest,
   RoomState,
 } from "@monomane/shared";
 
 import { roomService, RoomService } from "../services/RoomService.js";
+import { GameSocket } from "./GameSocket.js";
 
 export class RoomSocket {
   constructor(
@@ -22,6 +25,7 @@ export class RoomSocket {
       ClientToServerEvents,
       ServerToClientEvents
     >,
+    private readonly gameSocket: GameSocket,
     private readonly service: RoomService = roomService
   ) {}
 
@@ -30,6 +34,7 @@ export class RoomSocket {
     this.socket.on("room:create", this.receiveCreateRoom);
     this.socket.on("room:join", this.receiveJoinRoom);
     this.socket.on("room:leave", this.receiveLeaveRoom);
+    this.socket.on("player:ready", this.receiveSetReady);
     this.socket.on("disconnect", this.receiveDisconnect);
   }
 
@@ -74,10 +79,7 @@ export class RoomSocket {
 
       cb(result);
 
-      this.broadcastRoomUpdated({
-        roomCode: result.roomCode,
-        playerCount: result.playerCount,
-      });
+      this.broadcastRoomUpdated(result);
     } catch {
       cb({
         success: false,
@@ -112,6 +114,36 @@ export class RoomSocket {
     }
   };
 
+  // 準備完了イベント
+  private receiveSetReady = (
+    data: unknown,
+    cb: ReadyCallback
+  ): void => {
+    if (typeof cb !== "function") return;
+
+    let result;
+
+    try {
+      result = this.service.setReady(data, this.socket.id);
+    } catch {
+      cb({
+        success: false,
+        error: "INTERNAL_ERROR",
+      });
+      return;
+    }
+
+    cb(result.response);
+
+    if (!result.response.success) return;
+
+    this.broadcastRoomUpdated(result.response);
+
+    if (result.started !== null) {
+      this.gameSocket.broadcastGameStarted(result.started);
+    }
+  };
+
   // 切断イベント
   private receiveDisconnect = (): void => {
     const result = this.service.disconnectPlayer(this.socket.id);
@@ -121,7 +153,7 @@ export class RoomSocket {
     }
   };
 
-  // 部屋の参加人数変更を通知する
+  // 部屋の状態変更を通知する
   private broadcastRoomUpdated(state: RoomState): void {
     this.io.to(state.roomCode).emit("room:updated", state);
   }

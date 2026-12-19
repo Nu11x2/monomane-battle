@@ -9,6 +9,7 @@ import type {
 } from "@monomane/shared";
 
 import { RoomSocket } from "./sockets/RoomSocket.js";
+import { GameSocket } from "./sockets/GameSocket.js";
 
 // server/.env が存在する場合は読み込む
 if (existsSync(".env")) {
@@ -36,13 +37,15 @@ const io = new Server<
   },
 });
 
+// GameSocketを作成する
+const gameSocket = new GameSocket(io);
+
 // クライアントが接続したときの処理
 io.on("connection", (socket) => {
   console.log(`クライアントが接続しました: ${socket.id}`);
 
   // 接続ごとにRoomSocketを作成する
-  const roomSocket = new RoomSocket(socket, io);
-
+  const roomSocket = new RoomSocket(socket, io, gameSocket);
   // 通信イベントを登録する
   roomSocket.register();
 
