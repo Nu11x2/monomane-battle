@@ -1,12 +1,17 @@
 
 import { describe, expect, it } from "vitest";
 import { RoomRepository } from "../../src/repositories/RoomRepository.js";
+import { GameRepository } from "../../src/repositories/GameRepository.js";
+import { GameService } from "../../src/services/GameService.js";
 import { RoomService } from "../../src/services/RoomService.js";
 
 describe("RoomService", () => {
   const createService = () => {
     const repository = new RoomRepository();
-    const service = new RoomService(repository);
+    const gameRepository = new GameRepository();
+    const gameService = new GameService(gameRepository);
+    const service = new RoomService(repository, gameService);
+
     return { repository, service };
   };
 
@@ -56,7 +61,13 @@ describe("RoomService", () => {
     if (result.success) {
       const room = repository.find(result.roomCode);
 
-      expect(room?.players).toEqual([{ id: "player_A" }]);
+      expect(room?.players).toEqual([
+        {
+          id: "player_A",
+          playerNumber: 1,
+          isReady: false,
+        },
+      ]);
     }
   });
 
@@ -69,8 +80,13 @@ describe("RoomService", () => {
 
     expect(result).toEqual({
       success: true,
+      playerNumber: 2,
       roomCode,
       playerCount: 2,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
     });
 
     expect(repository.find(roomCode)?.players).toHaveLength(2);
@@ -182,9 +198,18 @@ describe("RoomService", () => {
     expect(result.remaining).toEqual({
       roomCode,
       playerCount: 1,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
     });
+
     expect(repository.find(roomCode)?.players).toEqual([
-      { id: "player_A" },
+      {
+        id: "player_A",
+        playerNumber: 1,
+        isReady: false,
+      },
     ]);
   });
 
@@ -213,6 +238,7 @@ describe("RoomService", () => {
       roomCode: null,
       remaining: null,
     });
+
     expect(repository.exists(roomCode)).toBe(true);
   });
 
@@ -230,11 +256,165 @@ describe("RoomService", () => {
       remaining: {
         roomCode,
         playerCount: 1,
+        player1Ready: false,
+        player2Ready: false,
+        phase: "waiting",
+        gameId: null,
       },
     });
 
     expect(repository.find(roomCode)?.players).toEqual([
-      { id: "player_A" },
+      {
+        id: "player_A",
+        playerNumber: 1,
+        isReady: false,
+      },
     ]);
+  });
+
+  // Sprint 2：準備完了機能のテスト
+
+  // 1人しかいない部屋では準備完了にできない
+  it("1人しかいない部屋では準備完了にできない", () => {
+    const { service } = createService();
+
+    createRoom(service, "player_A");
+
+    const result = service.setReady(
+      { ready: true },
+      "player_A"
+    );
+
+    expect(result).toEqual({
+      response: {
+        success: false,
+        error: "NOT_ENOUGH_PLAYERS",
+      },
+      started: null,
+    });
+  });
+
+  // 不正な準備データを拒否する
+  it.each([
+    null,
+    undefined,
+    {},
+    { ready: "true" },
+    { ready: 1 },
+    { ready: null },
+  ])("不正な準備データを拒否する（%s）", (data) => {
+    const { service } = createService();
+
+    const result = service.setReady(data, "player_A");
+
+    expect(result).toEqual({
+      response: {
+        success: false,
+        error: "INVALID_READY",
+      },
+      started: null,
+    });
+  });
+
+  // 部屋に所属していないプレイヤーは準備完了にできない
+  it("部屋に所属していないプレイヤーを拒否する", () => {
+    const { service } = createService();
+
+    const result = service.setReady(
+      { ready: true },
+      "player_A"
+    );
+
+    expect(result).toEqual({
+      response: {
+        success: false,
+        error: "NOT_IN_ROOM",
+      },
+      started: null,
+    });
+  });
+
+  // 1人目だけ準備完了にする
+  it("1人目だけ準備完了にできる", () => {
+    const { repository, service } = createService();
+
+    const roomCode = createRoom(service, "player_A");
+    service.joinRoom({ roomCode }, "player_B");
+
+    const result = service.setReady(
+      { ready: true },
+      "player_A"
+    );
+
+    expect(result.response).toEqual({
+      success: true,
+      roomCode,
+      playerCount: 2,
+      player1Ready: true,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+    });
+
+    expect(result.started).toBeNull();
+
+    expect(repository.find(roomCode)?.players[0].isReady).toBe(true);
+    expect(repository.find(roomCode)?.players[1].isReady).toBe(false);
+  });
+
+  // 2人とも準備完了になるとゲームを開始する
+  it("2人とも準備完了になるとゲームを開始する", () => {
+    const { service } = createService();
+
+    const roomCode = createRoom(service, "player_A");
+    service.joinRoom({ roomCode }, "player_B");
+
+    service.setReady({ ready: true }, "player_A");
+
+    const result = service.setReady(
+      { ready: true },
+      "player_B"
+    );
+
+    expect(result.response.success).toBe(true);
+
+    if (result.response.success) {
+      expect(result.response.phase).toBe("started");
+      expect(result.response.gameId).toBeTruthy();
+      expect(result.response.player1Ready).toBe(true);
+      expect(result.response.player2Ready).toBe(true);
+    }
+
+    expect(result.started).not.toBeNull();
+    expect(result.started?.roomCode).toBe(roomCode);
+    expect(result.started?.gameId).toBe(
+      result.response.success ? result.response.gameId : null
+    );
+  });
+
+  // 準備完了を解除できる
+  it("準備完了を解除できる", () => {
+    const { repository, service } = createService();
+
+    const roomCode = createRoom(service, "player_A");
+    service.joinRoom({ roomCode }, "player_B");
+
+    service.setReady({ ready: true }, "player_A");
+
+    const result = service.setReady(
+      { ready: false },
+      "player_A"
+    );
+
+    expect(result.response.success).toBe(true);
+
+    if (result.response.success) {
+      expect(result.response.player1Ready).toBe(false);
+      expect(result.response.player2Ready).toBe(false);
+      expect(result.response.phase).toBe("waiting");
+    }
+
+    expect(result.started).toBeNull();
+    expect(repository.find(roomCode)?.players[0].isReady).toBe(false);
   });
 });
