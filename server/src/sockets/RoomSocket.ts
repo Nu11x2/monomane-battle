@@ -50,7 +50,7 @@ export class RoomSocket {
     } catch {
       cb({
         success: false,
-        error: "INTERNAL_ERROR",
+        error: "ROOM_CREATE_FAILED",
       });
     }
   };

@@ -49,20 +49,10 @@ export class RoomService {
         success: true,
         ...this.getRoomState(room),
       };
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message === "ROOM_CREATE_FAILED"
-      ) {
-        return {
-          success: false,
-          error: "ROOM_CREATE_FAILED",
-        };
-      }
-
+        } catch {
       return {
         success: false,
-        error: "INTERNAL_ERROR",
+        error: "ROOM_CREATE_FAILED",
       };
     }
   }

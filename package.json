@@ -5,13 +5,14 @@
   "type": "module",
   "workspaces": [
     "server",
-    "shared"
+    "shared",
+    "client"
   ],
   "scripts": {
     "dev:server": "npm run dev -w @monomane/server",
     "test:server": "npm run test -w @monomane/server",
     "typecheck": "npm run typecheck -w @monomane/server",
-    "build": "npm run build -w @monomane/server"
+    "build": "npm run build -w @monomane/shared && npm run build -w @monomane/server"
   },
   "allowScripts": {
     "esbuild@0.28.2": true
