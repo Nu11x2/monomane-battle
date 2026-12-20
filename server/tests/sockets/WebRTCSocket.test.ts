@@ -117,6 +117,10 @@ describe("WebRTCSocket", () => {
       throw new Error("部屋への参加に失敗しました");
     }
 
+    if (!roomB.peerSessionId) {
+      throw new Error("peerSessionIdが生成されていません");
+    }
+
     return {
       clientA,
       clientB,
