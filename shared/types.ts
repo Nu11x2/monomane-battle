@@ -14,6 +14,7 @@ export interface Room {
   players: Player[];
   phase: RoomPhase;
   gameId: string | null;
+  peerSessionId: string | null;
 }
 
 export interface RoomState {
@@ -23,6 +24,7 @@ export interface RoomState {
   player2Ready: boolean;
   phase: RoomPhase;
   gameId: string | null;
+  peerSessionId: string | null;
 }
 
 export interface JoinRoomRequest {
@@ -52,7 +54,12 @@ export type ErrorCode =
   | "NOT_IN_ROOM"
   | "NOT_ENOUGH_PLAYERS"
   | "GAME_ALREADY_STARTED"
-  | "GAME_CANCELLED";
+  | "GAME_CANCELLED"
+  | "INVALID_SIGNAL"
+  | "STALE_PEER_SESSION"
+  | "PEER_NOT_FOUND"
+  | "CAMERA_UNAVAILABLE"
+  | "RTC_CONNECTION_FAILED";
 
 export type Failure = {
   success: false;
@@ -91,6 +98,73 @@ export type ConnectionCallback =
 export type GameStartedCallback =
   (g: GameStarted) => void;
 
+// WebRTCシグナル
+export type Signal =
+  | { kind: "offer"; sdp: string }
+  | { kind: "answer"; sdp: string }
+  | {
+      kind: "ice";
+      candidate: string;
+      sdpMid: string | null;
+      sdpMLineIndex: number | null;
+      usernameFragment: string | null;
+    };
+
+export interface SignalRequest {
+  roomCode: string;
+  peerSessionId: string;
+  to: PlayerNumber;
+  signal: Signal;
+}
+
+export interface SignalNotice {
+  roomCode: string;
+  peerSessionId: string;
+  from: PlayerNumber;
+  signal: Signal;
+}
+
+export type SignalResponse = { success: true } | Failure;
+
+export type SignalCallback = (r: SignalResponse) => void;
+
+export type SignalNoticeCallback = (s: SignalNotice) => void;
+
+// DataChannel画像転送
+export type PoseIndex = 0 | 1 | 2;
+
+export type ImagePurpose = "test" | "capture";
+
+export type ImagePacket =
+  | {
+      type: "begin";
+      transferId: string;
+      purpose: ImagePurpose;
+      gameId: string | null;
+      poseIndex: PoseIndex | null;
+      byteLength: number;
+      chunks: number;
+    }
+  | {
+      type: "chunk";
+      transferId: string;
+      index: number;
+      base64: string;
+    }
+  | {
+      type: "end";
+      transferId: string;
+    }
+  | {
+      type: "received";
+      transferId: string;
+      ok: boolean;
+    };
+
+export const IMAGE_MAX_BYTES = 512 * 1024;
+export const IMAGE_CHUNK_BYTES = 8192;
+export const IMAGE_RECEIVE_MS = 15000;
+
 export interface ClientToServerEvents {
   "room:create": (reply: CreateRoomCallback) => void;
   "room:join": (
@@ -102,9 +176,14 @@ export interface ClientToServerEvents {
     data: ReadyRequest,
     reply: ReadyCallback
   ) => void;
+  "webrtc:signal": (
+    data: SignalRequest,
+    reply: SignalCallback
+  ) => void;
 }
 
 export interface ServerToClientEvents {
   "room:updated": RoomUpdatedCallback;
   "game:started": GameStartedCallback;
+  "webrtc:signal": SignalNoticeCallback;
 }

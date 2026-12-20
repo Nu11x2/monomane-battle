@@ -87,6 +87,7 @@ describe("RoomService", () => {
       player2Ready: false,
       phase: "waiting",
       gameId: null,
+      peerSessionId: expect.any(String),
     });
 
     expect(repository.find(roomCode)?.players).toHaveLength(2);
@@ -202,6 +203,7 @@ describe("RoomService", () => {
       player2Ready: false,
       phase: "waiting",
       gameId: null,
+      peerSessionId: null,
     });
 
     expect(repository.find(roomCode)?.players).toEqual([
@@ -260,6 +262,7 @@ describe("RoomService", () => {
         player2Ready: false,
         phase: "waiting",
         gameId: null,
+        peerSessionId: null,
       },
     });
 
@@ -354,6 +357,7 @@ describe("RoomService", () => {
       player2Ready: false,
       phase: "waiting",
       gameId: null,
+      peerSessionId: expect.any(String),
     });
 
     expect(result.started).toBeNull();

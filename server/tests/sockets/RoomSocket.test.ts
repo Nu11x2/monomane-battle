@@ -99,6 +99,8 @@ describe("RoomSocket", () => {
       player2Ready: false,
       phase: "waiting",
       gameId: null,
+      peerSessionId:
+        playerCount === 2 ? expect.any(String) : null,
     };
   }
 

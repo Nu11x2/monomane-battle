@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 
+
 import { Server } from "socket.io";
 
 import type {
@@ -10,6 +11,7 @@ import type {
 
 import { RoomSocket } from "./sockets/RoomSocket.js";
 import { GameSocket } from "./sockets/GameSocket.js";
+import { WebRTCSocket } from "./sockets/WebRTCSocket.js";
 
 // server/.env が存在する場合は読み込む
 if (existsSync(".env")) {
@@ -48,6 +50,10 @@ io.on("connection", (socket) => {
   const roomSocket = new RoomSocket(socket, io, gameSocket);
   // 通信イベントを登録する
   roomSocket.register();
+  // 接続ごとにWebRTCSocketを作成する
+  const webRTCSocket = new WebRTCSocket(socket, io);
+  // WebRTC通信イベントを登録する
+  webRTCSocket.register();
 
   // クライアントが切断したとき
   socket.on("disconnect", (reason) => {

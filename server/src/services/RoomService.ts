@@ -1,4 +1,4 @@
-
+import { randomUUID } from "node:crypto";
 import {
   roomRepository,
   RoomRepository,
@@ -74,6 +74,7 @@ export class RoomService {
         ],
         phase: "waiting",
         gameId: null,
+        peerSessionId: null,
       };
 
       this.repository.save(room);
@@ -110,9 +111,11 @@ export class RoomService {
 
   // 部屋に参加する
   joinRoom(data: unknown, socketId: string): JoinRoomResponse {
+    // 1. 受信データを検証する
     if (
       typeof data !== "object" ||
       data === null ||
+      Array.isArray(data) ||
       !("roomCode" in data) ||
       typeof data.roomCode !== "string" ||
       !/^\d{6}$/.test(data.roomCode)
@@ -125,6 +128,7 @@ export class RoomService {
 
     const roomCode = data.roomCode;
 
+    // 2. すでに別の部屋に所属していないか確認する
     const currentRoom = this.repository.findBySocketId(socketId);
 
     if (currentRoom) {
@@ -153,6 +157,7 @@ export class RoomService {
       };
     }
 
+    // 3. 参加先の部屋を探す
     const targetRoom = this.repository.find(roomCode);
 
     if (!targetRoom) {
@@ -162,6 +167,7 @@ export class RoomService {
       };
     }
 
+    // 4. すでに2人いる場合は参加を拒否する
     if (targetRoom.players.length >= 2) {
       return {
         success: false,
@@ -169,19 +175,28 @@ export class RoomService {
       };
     }
 
+    // 5. 参加するプレイヤー番号を決める
     const playerNumber: PlayerNumber =
       targetRoom.players.some((p) => p.playerNumber === 1)
         ? 2
         : 1;
 
+    // 6. プレイヤーを部屋に追加する
     targetRoom.players.push({
       id: socketId,
       playerNumber,
       isReady: false,
     });
 
+    // 7. 2人そろったら接続セッションIDを発行する
+    if (targetRoom.players.length === 2) {
+      targetRoom.peerSessionId = randomUUID();
+    }
+
+    // 8. 更新した部屋を保存する
     this.repository.save(targetRoom);
 
+    // 9. 参加結果を返す
     return {
       success: true,
       playerNumber,
@@ -332,10 +347,11 @@ export class RoomService {
     );
 
     if (room.players.length === 1) {
-      // 残ったプレイヤーの準備状態をリセットする
+      // 残ったプレイヤーの状態をリセットする
       room.players[0].isReady = false;
       room.phase = "waiting";
       room.gameId = null;
+      room.peerSessionId = null;
 
       this.repository.save(room);
 
@@ -371,6 +387,7 @@ export class RoomService {
       player2Ready: player2?.isReady ?? false,
       phase: room.phase,
       gameId: room.gameId,
+      peerSessionId: room.peerSessionId,
     };
   }
 }
