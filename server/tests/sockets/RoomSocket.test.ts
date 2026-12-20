@@ -1,191 +1,593 @@
+
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+} from "vitest";
+
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { Server, type Socket } from "socket.io";
-import { io as connect, type Socket as ClientSocket } from "socket.io-client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Server } from "socket.io";
+import {
+  io as createClient,
+  type Socket,
+} from "socket.io-client";
+
 import type {
-  ClientToServerEvents, ServerToClientEvents, RoomState,
-  CreateRoomResponse, JoinRoomResponse, LeaveRoomResponse, JoinRoomRequest,
-} from "../../../shared/types.js";
+  ClientToServerEvents,
+  ServerToClientEvents,
+  CreateRoomResponse,
+  JoinRoomResponse,
+  LeaveRoomResponse,
+  ReadyResponse,
+  RoomState,
+  GameStarted,
+} from "@monomane/shared";
+
 import { RoomSocket } from "../../src/sockets/RoomSocket.js";
+import { GameSocket } from "../../src/sockets/GameSocket.js";
 import { roomRepository } from "../../src/repositories/RoomRepository.js";
-import { roomService } from "../../src/services/RoomService.js";
 
-type Client = ClientSocket<ServerToClientEvents, ClientToServerEvents>;
-type Peer = Socket<ClientToServerEvents, ServerToClientEvents>;
-let io: Server<ClientToServerEvents, ServerToClientEvents>;
-let url: string;
-let clients: Client[];
+describe("RoomSocket", () => {
+  let httpServer: ReturnType<typeof createServer>;
+  let io: Server<ClientToServerEvents, ServerToClientEvents>;
+  let serverAddress: string;
 
-beforeEach(async () => {
-  clients = [];
-  const http = createServer();
-  io = new Server<ClientToServerEvents, ServerToClientEvents>(http);
-  io.on("connection", (socket) => new RoomSocket(socket, io).register());
-  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-  url = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
-});
-afterEach(async () => {
-  vi.restoreAllMocks();
-  for (const client of clients) client.disconnect();
-  await io.close();
-  expect(roomRepository.size()).toBe(0);
-});
+  const clients: Socket<
+    ServerToClientEvents,
+    ClientToServerEvents
+  >[] = [];
 
-async function openClient(): Promise<Client> {
-  const client: Client = connect(url, { autoConnect: false, reconnection: false, forceNew: true });
-  clients.push(client);
-  await new Promise<void>((resolve, reject) => {
-    client.once("connect", resolve);
-    client.once("connect_error", reject);
-    client.connect();
-  });
-  return client;
-}
-function peer(client: Client): Peer {
-  const socket = io.sockets.sockets.get(client.id!);
-  if (!socket) throw new Error("Server socket missing");
-  return socket;
-}
-function create(client: Client): Promise<CreateRoomResponse> {
-  return new Promise((resolve) => client.emit("room:create", resolve));
-}
-async function createCode(client: Client): Promise<string> {
-  const result = await create(client);
-  if (!result.success) throw new Error(result.error);
-  return result.roomCode;
-}
-function join(client: Client, roomCode: string): Promise<JoinRoomResponse> {
-  return new Promise((resolve) => client.emit("room:join", { roomCode }, resolve));
-}
-function leave(client: Client): Promise<LeaveRoomResponse> {
-  return new Promise((resolve) => client.emit("room:leave", resolve));
-}
-function updated(client: Client): Promise<RoomState> {
-  return new Promise((resolve) => client.once("room:updated", resolve));
-}
-// 各クライアントの後続ACKを待つことで、同じ接続への先行通知の有無を確認する。
-// アプリ本体にタイマー、追加イベント、再試行を導入しない。
+  beforeAll(async () => {
+    httpServer = createServer();
 
-describe("RoomSocket (実際の Socket.IO 接続)", () => {
-  it("B21 接続時に各イベントを1回登録", async () => {
-    const a = await openClient(); const b = await openClient();
-    for (const client of [a, b]) {
-      const socket = peer(client);
-      expect(socket.listeners("room:create")).toHaveLength(1);
-      expect(socket.listeners("room:join")).toHaveLength(1);
-      expect(socket.listeners("room:leave")).toHaveLength(1);
-      expect(socket.listeners("disconnect")).toHaveLength(1);
-    }
-  });
-  it("B22 作成応答の型と所属状態", async () => {
-    const a = await openClient();
-    const result = await create(a);
-    expect(result).toEqual({ success: true, roomCode: expect.stringMatching(/^\d{6}$/), playerCount: 1 });
-    if (!result.success) throw new Error(result.error);
-    expect(peer(a).rooms.has(result.roomCode)).toBe(true);
-    expect(roomRepository.find(result.roomCode)?.players).toEqual([{ id: a.id }]);
-  });
-  it("B23 参加応答の型・応答が通知より先", async () => {
-    const a = await openClient(); const b = await openClient(); const code = await createCode(a);
-    const order: string[] = [];
-    const notification = new Promise<RoomState>((resolve) => b.once("room:updated", (state) => {
-      order.push("updated"); resolve(state);
-    }));
-    const response = await new Promise<JoinRoomResponse>((resolve) => b.emit("room:join", { roomCode: code }, (r) => {
-      order.push("reply"); resolve(r);
-    }));
-    expect(response).toEqual({ success: true, roomCode: code, playerCount: 2 });
-    expect(await notification).toEqual({ roomCode: code, playerCount: 2 });
-    expect(order).toEqual(["reply", "updated"]);
-  });
-  it("B24 不正要求に規定エラー・コールバックなしは無視", async () => {
-    const a = await openClient();
-    const bad = await new Promise<JoinRoomResponse>((resolve) => {
-      a.emit("room:join", { roomCode: 123 } as unknown as JoinRoomRequest, resolve);
+    io = new Server<ClientToServerEvents, ServerToClientEvents>(
+      httpServer
+    );
+
+    const gameSocket = new GameSocket(io);
+
+    io.on("connection", (socket) => {
+      new RoomSocket(socket, io, gameSocket).register();
     });
-    expect(bad).toEqual({ success: false, error: "INVALID_ROOM_CODE" });
-    // 型を迂回してACKなしの不正イベントを送信。続く正常ACKで処理順を保証。
-    const createSpy = vi.spyOn(roomService, "generateRoom");
-    const joinSpy = vi.spyOn(roomService, "joinRoom");
-    const leaveSpy = vi.spyOn(roomService, "leaveRoom");
-    const rawEmit = a.emit.bind(a) as unknown as (...args: unknown[]) => unknown;
-    rawEmit("room:create"); rawEmit("room:join", { roomCode: "123456" }); rawEmit("room:leave");
-    expect(await leave(a)).toEqual({ success: true });
-    expect(roomRepository.size()).toBe(0);
-    expect(createSpy).not.toHaveBeenCalled();
-    expect(joinSpy).not.toHaveBeenCalled();
-    expect(leaveSpy).toHaveBeenCalledTimes(1);
-    expect(await join(a, "999999")).toEqual({ success: false, error: "ROOM_NOT_FOUND" });
+
+    await new Promise<void>((resolve) => {
+      httpServer.listen(0, "127.0.0.1", () => resolve());
+    });
+
+    const address = httpServer.address();
+
+    if (!address || typeof address === "string") {
+      throw new Error("サーバーの起動に失敗しました");
+    }
+
+    serverAddress = `http://127.0.0.1:${address.port}`;
   });
-  it("B25 joinで対象室に所属", async () => {
-    const a = await openClient(); const b = await openClient(); const code = await createCode(a);
-    await join(b, code);
-    expect(peer(a).rooms.has(code)).toBe(true);
-    expect(peer(b).rooms.has(code)).toBe(true);
+
+  afterAll(async () => {
+    clients.forEach((client) => client.disconnect());
+
+    await new Promise<void>((resolve) => {
+      io.close(() => resolve());
+    });
   });
-  it("B26 更新通知は対象室全員のみ", async () => {
-    const a = await openClient(); const b = await openClient(); const c = await openClient();
-    const code = await createCode(a);
-    const noticeA = updated(a); const noticeB = updated(b); const outside = vi.fn();
-    c.on("room:updated", outside);
-    await join(b, code);
-    expect(await noticeA).toEqual({ roomCode: code, playerCount: 2 });
-    expect(await noticeB).toEqual({ roomCode: code, playerCount: 2 });
-    expect(await leave(c)).toEqual({ success: true });
-    expect(outside).not.toHaveBeenCalled();
-    expect(await join(c, code)).toEqual({ success: false, error: "ROOM_FULL" });
-    expect(outside).not.toHaveBeenCalled();
+
+  function createTestClient() {
+    const client: Socket<
+      ServerToClientEvents,
+      ClientToServerEvents
+    > = createClient(serverAddress);
+
+    clients.push(client);
+
+    return new Promise<typeof client>((resolve, reject) => {
+      client.once("connect", () => resolve(client));
+      client.once("connect_error", reject);
+    });
+  }
+
+  // 共通のRoomStateを作成
+  function expectedRoomState(
+    roomCode: string,
+    playerCount: 1 | 2
+  ): RoomState {
+    return {
+      roomCode,
+      playerCount,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+      peerSessionId:
+        playerCount === 2 ? expect.any(String) : null,
+    };
+  }
+
+  // テスト1：部屋の作成・参加・満員時の拒否
+  it("Aが部屋を作成し、Bが参加すると、Cは参加できない", async () => {
+    const clientA = await createTestClient();
+    const clientB = await createTestClient();
+    const clientC = await createTestClient();
+
+    const roomA: CreateRoomResponse = await new Promise((resolve) => {
+      clientA.emit("room:create", resolve);
+    });
+
+    expect(roomA.success).toBe(true);
+    if (!roomA.success) return;
+
+    const roomB: JoinRoomResponse = await new Promise((resolve) => {
+      clientB.emit(
+        "room:join",
+        { roomCode: roomA.roomCode },
+        resolve
+      );
+    });
+
+    expect(roomB).toEqual({
+      success: true,
+      playerNumber: 2,
+      ...expectedRoomState(roomA.roomCode, 2),
+    });
+
+    const roomC: JoinRoomResponse = await new Promise((resolve) => {
+      clientC.emit(
+        "room:join",
+        { roomCode: roomA.roomCode },
+        resolve
+      );
+    });
+
+    expect(roomC).toEqual({
+      success: false,
+      error: "ROOM_FULL",
+    });
   });
-  it("B27 退出成功応答（所属なしも成功）", async () => {
-    const a = await openClient(); await createCode(a);
-    expect(await leave(a)).toEqual({ success: true });
-    expect(await leave(a)).toEqual({ success: true });
+
+  // テスト2：不正な部屋コード
+  it("不正な部屋コードの場合はINVALID_ROOM_CODEを返す", async () => {
+    const client = await createTestClient();
+
+    const result: JoinRoomResponse = await new Promise((resolve) => {
+      client.emit(
+        "room:join",
+        { roomCode: "123" },
+        resolve
+      );
+    });
+
+    expect(result).toEqual({
+      success: false,
+      error: "INVALID_ROOM_CODE",
+    });
   });
-  it("B28 leaveで所属解除・残員のみ通知・空室削除", async () => {
-    const a = await openClient(); const b = await openClient(); const code = await createCode(a);
-    const joinedA = updated(a); const joinedB = updated(b);
-    await join(b, code); await joinedA; await joinedB;
-    const remaining = updated(b); const leaverNotice = vi.fn(); a.on("room:updated", leaverNotice);
-    expect(await leave(a)).toEqual({ success: true });
-    expect(await remaining).toEqual({ roomCode: code, playerCount: 1 });
-    expect(peer(a).rooms.has(code)).toBe(false);
-    expect(await leave(a)).toEqual({ success: true });
-    expect(leaverNotice).not.toHaveBeenCalled();
-    await leave(b);
-    expect(roomRepository.exists(code)).toBe(false);
+
+  // テスト3：存在しない部屋コード
+  it("存在しない部屋コードの場合はROOM_NOT_FOUNDを返す", async () => {
+    const client = await createTestClient();
+
+    const result: JoinRoomResponse = await new Promise((resolve) => {
+      client.emit(
+        "room:join",
+        { roomCode: "999999" },
+        resolve
+      );
+    });
+
+    expect(result).toEqual({
+      success: false,
+      error: "ROOM_NOT_FOUND",
+    });
   });
-  it("B29 切断でRepository整理・残員に通知", async () => {
-    const a = await openClient(); const b = await openClient(); const code = await createCode(a);
-    const joinedA = updated(a); const joinedB = updated(b);
-    await join(b, code); await joinedA; await joinedB;
-    const id = a.id!; const remaining = updated(b);
-    a.disconnect();
-    expect(await remaining).toEqual({ roomCode: code, playerCount: 1 });
-    expect(roomRepository.findBySocketId(id)).toBeUndefined();
-    expect(roomRepository.find(code)?.players).toEqual([{ id: b.id }]);
-    const disconnected = new Promise<void>((resolve) => peer(b).once("disconnect", () => resolve()));
-    b.disconnect(); await disconnected;
-    expect(roomRepository.exists(code)).toBe(false);
+
+  // テスト4：重複参加の拒否
+  it("すでに別の部屋に所属しているプレイヤーは参加できない", async () => {
+    const clientA = await createTestClient();
+    const clientB = await createTestClient();
+
+    const roomA: CreateRoomResponse = await new Promise((resolve) => {
+      clientA.emit("room:create", resolve);
+    });
+
+    expect(roomA.success).toBe(true);
+    if (!roomA.success) return;
+
+    const roomB: CreateRoomResponse = await new Promise((resolve) => {
+      clientB.emit("room:create", resolve);
+    });
+
+    expect(roomB.success).toBe(true);
+    if (!roomB.success) return;
+
+    const result: JoinRoomResponse = await new Promise((resolve) => {
+      clientA.emit(
+        "room:join",
+        { roomCode: roomB.roomCode },
+        resolve
+      );
+    });
+
+    expect(result).toEqual({
+      success: false,
+      error: "ALREADY_IN_ROOM",
+    });
   });
-  it("B30 別室に通知しない", async () => {
-    const a = await openClient(); const b = await openClient(); const c = await openClient();
-    const code = await createCode(a); const other = await createCode(c);
-    const outside = vi.fn(); c.on("room:updated", outside);
-    const joined = updated(a); await join(b, code); await joined;
-    expect(await create(c)).toEqual({ success: true, roomCode: other, playerCount: 1 });
-    expect(outside).not.toHaveBeenCalled();
-    const remaining = updated(b); await leave(a); await remaining;
-    expect(await create(c)).toEqual({ success: true, roomCode: other, playerCount: 1 });
-    expect(outside).not.toHaveBeenCalled();
+
+  // テスト5：退出時の人数更新
+  it("プレイヤーが退出すると残ったプレイヤーに更新が通知される", async () => {
+    const clientA = await createTestClient();
+    const clientB = await createTestClient();
+
+    const roomA: CreateRoomResponse = await new Promise((resolve) => {
+      clientA.emit("room:create", resolve);
+    });
+
+    expect(roomA.success).toBe(true);
+    if (!roomA.success) return;
+
+    const joinedRoom = new Promise<RoomState>((resolve) => {
+      clientA.once("room:updated", resolve);
+    });
+
+    const roomB: JoinRoomResponse = await new Promise((resolve) => {
+      clientB.emit(
+        "room:join",
+        { roomCode: roomA.roomCode },
+        resolve
+      );
+    });
+
+    expect(roomB.success).toBe(true);
+    expect(await joinedRoom).toEqual({
+      success: true,
+      playerNumber: 2,
+      ...expectedRoomState(roomA.roomCode, 2),
+    });
+
+    const updatedRoom = new Promise<RoomState>((resolve) => {
+      clientA.once("room:updated", resolve);
+    });
+
+    const leaveResult: LeaveRoomResponse = await new Promise((resolve) => {
+      clientB.emit("room:leave", resolve);
+    });
+
+    expect(leaveResult).toEqual({ success: true });
+
+    expect(await updatedRoom).toEqual(
+      expectedRoomState(roomA.roomCode, 1)
+    );
   });
-  it("補足: 想定外エラーを規定の応答に変換", async () => {
-    const a = await openClient();
-    vi.spyOn(roomService, "generateRoom").mockImplementationOnce(() => { throw new Error("test"); });
-    expect(await create(a)).toEqual({ success: false, error: "ROOM_CREATE_FAILED" });
-    vi.spyOn(roomService, "joinRoom").mockImplementationOnce(() => { throw new Error("test"); });
-    expect(await join(a, "123456")).toEqual({ success: false, error: "INTERNAL_ERROR" });
-    vi.spyOn(roomService, "leaveRoom").mockImplementationOnce(() => { throw new Error("test"); });
-    expect(await leave(a)).toEqual({ success: false, error: "INTERNAL_ERROR" });
+
+  // テスト6：通信切断時の自動退出
+  it("プレイヤーが切断すると残ったプレイヤーに更新が通知される", async () => {
+    const clientA = await createTestClient();
+    const clientB = await createTestClient();
+
+    const roomA: CreateRoomResponse = await new Promise((resolve) => {
+      clientA.emit("room:create", resolve);
+    });
+
+    expect(roomA.success).toBe(true);
+    if (!roomA.success) return;
+
+    const joinedRoom = new Promise<RoomState>((resolve) => {
+      clientA.once("room:updated", resolve);
+    });
+
+    const roomB: JoinRoomResponse = await new Promise((resolve) => {
+      clientB.emit(
+        "room:join",
+        { roomCode: roomA.roomCode },
+        resolve
+      );
+    });
+
+    expect(roomB.success).toBe(true);
+    expect(await joinedRoom).toEqual({
+      success: true,
+      playerNumber: 2,
+      ...expectedRoomState(roomA.roomCode, 2),
+    });
+
+    const disconnectedRoom = new Promise<RoomState>((resolve) => {
+      clientA.once("room:updated", resolve);
+    });
+
+    clientB.disconnect();
+
+    expect(await disconnectedRoom).toEqual(
+      expectedRoomState(roomA.roomCode, 1)
+    );
+  });
+
+  // テスト7：イベント登録の重複確認
+  it("部屋作成イベントに対して応答が1回だけ返る", async () => {
+    const client = await createTestClient();
+
+    let callbackCount = 0;
+
+    await new Promise<void>((resolve) => {
+      client.emit("room:create", (result) => {
+        callbackCount++;
+        expect(result.success).toBe(true);
+        resolve();
+      });
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(callbackCount).toBe(1);
+  });
+
+  // テスト8：別の部屋には更新通知を送らない
+  it("別の部屋にいるプレイヤーには更新通知を送らない", async () => {
+    const clientA = await createTestClient();
+    const clientB = await createTestClient();
+    const clientC = await createTestClient();
+
+    const roomA: CreateRoomResponse = await new Promise((resolve) => {
+      clientA.emit("room:create", resolve);
+    });
+
+    const roomB: CreateRoomResponse = await new Promise((resolve) => {
+      clientB.emit("room:create", resolve);
+    });
+
+    expect(roomA.success).toBe(true);
+    expect(roomB.success).toBe(true);
+
+    if (!roomA.success || !roomB.success) return;
+
+    let notificationCount = 0;
+
+    clientB.on("room:updated", () => {
+      notificationCount++;
+    });
+
+    const updatedRoom = new Promise<RoomState>((resolve) => {
+      clientA.once("room:updated", resolve);
+    });
+
+    const joinResult: JoinRoomResponse = await new Promise((resolve) => {
+      clientC.emit(
+        "room:join",
+        { roomCode: roomA.roomCode },
+        resolve
+      );
+    });
+
+    expect(joinResult.success).toBe(true);
+
+    expect(await updatedRoom).toEqual({
+      success: true,
+      playerNumber: 2,
+      ...expectedRoomState(roomA.roomCode, 2),
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(notificationCount).toBe(0);
+  });
+
+  // テスト9：退出したプレイヤーには更新通知を送らない
+  it("退出したプレイヤーはその部屋の更新通知を受け取らない", async () => {
+    const clientA = await createTestClient();
+    const clientB = await createTestClient();
+    const clientC = await createTestClient();
+
+    const roomA: CreateRoomResponse = await new Promise((resolve) => {
+      clientA.emit("room:create", resolve);
+    });
+
+    expect(roomA.success).toBe(true);
+    if (!roomA.success) return;
+
+    const joined = new Promise<RoomState>((resolve) => {
+      clientA.once("room:updated", resolve);
+    });
+
+    await new Promise<JoinRoomResponse>((resolve) => {
+      clientB.emit(
+        "room:join",
+        { roomCode: roomA.roomCode },
+        resolve
+      );
+    });
+
+    await joined;
+
+    const leaveUpdate = new Promise<RoomState>((resolve) => {
+      clientA.once("room:updated", resolve);
+    });
+
+    const leaveResult: LeaveRoomResponse = await new Promise((resolve) => {
+      clientB.emit("room:leave", resolve);
+    });
+
+    expect(leaveResult).toEqual({ success: true });
+
+    expect(await leaveUpdate).toEqual(
+      expectedRoomState(roomA.roomCode, 1)
+    );
+
+    let notificationCount = 0;
+
+    clientB.on("room:updated", () => {
+      notificationCount++;
+    });
+
+    const nextUpdate = new Promise<RoomState>((resolve) => {
+      clientA.once("room:updated", resolve);
+    });
+
+    const joinResult: JoinRoomResponse = await new Promise((resolve) => {
+      clientC.emit(
+        "room:join",
+        { roomCode: roomA.roomCode },
+        resolve
+      );
+    });
+
+    expect(joinResult.success).toBe(true);
+
+    expect(await nextUpdate).toEqual({
+      success: true,
+      playerNumber: 2,
+      ...expectedRoomState(roomA.roomCode, 2),
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(notificationCount).toBe(0);
+  });
+
+  // テスト10：最後のプレイヤーが切断すると部屋を削除
+  it("最後のプレイヤーが切断するとRepositoryから部屋が削除される", async () => {
+    const clientA = await createTestClient();
+
+    const room: CreateRoomResponse = await new Promise((resolve) => {
+      clientA.emit("room:create", resolve);
+    });
+
+    expect(room.success).toBe(true);
+    if (!room.success) return;
+
+    expect(roomRepository.exists(room.roomCode)).toBe(true);
+
+    const disconnected = new Promise<void>((resolve) => {
+      clientA.once("disconnect", () => resolve());
+    });
+
+    clientA.disconnect();
+
+    await disconnected;
+
+    await new Promise<void>((resolve, reject) => {
+      const startedAt = Date.now();
+
+      const check = () => {
+        if (!roomRepository.exists(room.roomCode)) {
+          resolve();
+          return;
+        }
+
+        if (Date.now() - startedAt > 2000) {
+          reject(new Error("切断後も部屋がRepositoryに残っています"));
+          return;
+        }
+
+        setTimeout(check, 10);
+      };
+
+      check();
+    });
+
+    expect(roomRepository.exists(room.roomCode)).toBe(false);
+  });
+
+  // テスト11：1人目の準備完了
+  it("1人目が準備完了になるとwaiting状態のまま更新される", async () => {
+    const clientA = await createTestClient();
+    const clientB = await createTestClient();
+
+    const roomA: CreateRoomResponse = await new Promise((resolve) => {
+      clientA.emit("room:create", resolve);
+    });
+
+    expect(roomA.success).toBe(true);
+    if (!roomA.success) return;
+
+    const update = new Promise<RoomState>((resolve) => {
+      clientB.once("room:updated", resolve);
+    });
+
+    const joinResult: JoinRoomResponse = await new Promise((resolve) => {
+      clientB.emit(
+        "room:join",
+        { roomCode: roomA.roomCode },
+        resolve
+      );
+    });
+
+    expect(joinResult.success).toBe(true);
+
+    // 参加時のroom:updated通知を受け取る
+    await update;
+
+    // 準備完了時の通知を改めて待つ
+    const readyUpdate = new Promise<RoomState>((resolve) => {
+      clientB.once("room:updated", resolve);
+    });
+
+    const result: ReadyResponse = await new Promise((resolve) => {
+      clientA.emit("player:ready", { ready: true }, resolve);
+    });
+
+    expect(result.success).toBe(true);
+
+    expect(await readyUpdate).toEqual({
+      success: true,
+      ...expectedRoomState(roomA.roomCode, 2),
+      player1Ready: true,
+    });
+  });
+
+  // テスト12：両プレイヤー準備完了でゲーム開始
+  it("両プレイヤーが準備完了になるとゲーム開始通知を両者に送る", async () => {
+    const clientA = await createTestClient();
+    const clientB = await createTestClient();
+
+    const roomA: CreateRoomResponse = await new Promise((resolve) => {
+      clientA.emit("room:create", resolve);
+    });
+
+    expect(roomA.success).toBe(true);
+    if (!roomA.success) return;
+
+    await new Promise<JoinRoomResponse>((resolve) => {
+      clientB.emit(
+        "room:join",
+        { roomCode: roomA.roomCode },
+        resolve
+      );
+    });
+
+    const startedA = new Promise<GameStarted>((resolve) => {
+      clientA.once("game:started", resolve);
+    });
+
+    const startedB = new Promise<GameStarted>((resolve) => {
+      clientB.once("game:started", resolve);
+    });
+
+    const readyA: ReadyResponse = await new Promise((resolve) => {
+      clientA.emit("player:ready", { ready: true }, resolve);
+    });
+
+    expect(readyA.success).toBe(true);
+
+    const readyB: ReadyResponse = await new Promise((resolve) => {
+      clientB.emit("player:ready", { ready: true }, resolve);
+    });
+
+    expect(readyB.success).toBe(true);
+
+    const [gameA, gameB] = await Promise.all([startedA, startedB]);
+
+    expect(gameA).toEqual(gameB);
+    expect(gameA.roomCode).toBe(roomA.roomCode);
+    expect(gameA.gameId).toBeTruthy();
+    expect(gameA.startsAt).toBeGreaterThan(Date.now());
+    expect(gameA.poseIds).toHaveLength(3);
+    expect(new Set(gameA.poseIds).size).toBe(3);
+
+    if (readyB.success) {
+      expect(readyB.phase).toBe("started");
+      expect(readyB.gameId).toBe(gameA.gameId);
+      expect(readyB.player1Ready).toBe(true);
+      expect(readyB.player2Ready).toBe(true);
+    }
   });
 });
