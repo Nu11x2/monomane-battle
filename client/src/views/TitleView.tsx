@@ -3,6 +3,7 @@ import { roomVM } from "../viewmodels/RoomViewModel";
 import { MenuButton } from "../components/TitleView/MenuButton";
 import { Notice } from "../components/common/Notice";
 import "../ui/TitleView.css";
+import { playClickSound } from "../utils/sound";
 
 // ふにゃふにゃ波打つ集中線（恥ずかしさ・ソワソワ感の演出）
 function WobblySunburst() {
@@ -117,12 +118,36 @@ export const TitleView = observer(function TitleView({ onPlay }: { onPlay: () =>
           <span>バトル！</span>
         </h1>
 
-        {/* 5% アクセント：ボタン */}
+        {/* 5% アクセント：名前入力欄＆ボタン */}
         <div className="title-actions">
-          <MenuButton onClick={onPlay} disabled={roomVM.isLoading} />
+          <div className="name-input-wrapper">
+            <label htmlFor="player-name-input" className="name-input-label">
+              プレイヤー名
+            </label>
+            <input
+              id="player-name-input"
+              type="text"
+              className="name-input"
+              value={roomVM.playerName}
+              onChange={(e) => roomVM.setPlayerName(e.target.value)}
+              placeholder="なまえを入力（例：たろう）"
+              maxLength={10}
+              disabled={roomVM.isLoading}
+            />
+          </div>
+
+          <MenuButton
+            onClick={() => {
+              playClickSound();
+              onPlay();
+            }}
+            disabled={roomVM.isLoading}
+          />
           <Notice error={roomVM.error} isLoading={roomVM.isLoading} />
         </div>
       </div>
     </main>
   );
 });
+
+

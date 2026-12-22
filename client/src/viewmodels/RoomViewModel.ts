@@ -8,6 +8,7 @@ import type {
 export class RoomViewModel {
   roomCode: string = "";
   inputRoomCode: string = "";
+  playerName: string = ""; // ← 追加：入力したプレイヤー名を保持
   playerCount: 0 | 1 | 2 = 0;
   isJoined: boolean = false;
   isLoading: boolean = false;
@@ -21,6 +22,11 @@ export class RoomViewModel {
 
   setInputRoomCode(value: string): void {
     this.inputRoomCode = value;
+  }
+
+  // ← 追加：入力欄から名前を更新するメソッド
+  setPlayerName(value: string): void {
+    this.playerName = value;
   }
 
   createRoom(): void {
@@ -63,6 +69,7 @@ export class RoomViewModel {
     this.playerCount = 0;
     this.isJoined = false;
     this.isLoading = false;
+    // playerName はリセットせず保持する（退出しても打ち直さなくてOK）
   }
 
   private createRoomCallback: CreateRoomCallback = (r) => {

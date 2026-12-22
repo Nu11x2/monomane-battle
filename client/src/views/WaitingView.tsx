@@ -10,7 +10,7 @@ export const WaitingView = observer(function WaitingView() {
     <div className="screen-body">
       <h2 aria-live="polite">{roomVM.playerCount}/2人</h2>
       <div className="players">
-        <PlayerStatus label="Player A" />
+        <PlayerStatus label={roomVM.playerName.trim() || "Player A"} />
         <PlayerStatus label="Player B" />
       </div>
       <p className="status-strip">Sprint 1の到達地点</p>
