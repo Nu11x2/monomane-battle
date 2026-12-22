@@ -81,10 +81,22 @@ describe("RoomSocket (実際の Socket.IO 接続)", () => {
   it("B22 作成応答の型と所属状態", async () => {
     const a = await openClient();
     const result = await create(a);
-    expect(result).toEqual({ success: true, roomCode: expect.stringMatching(/^\d{6}$/), playerCount: 1 });
+    expect(result).toEqual({
+      success: true,
+      roomCode: expect.stringMatching(/^\d{6}$/),
+      playerCount: 1,
+      playerNumber: 1,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+      peerSessionId: null,
+    });
     if (!result.success) throw new Error(result.error);
     expect(peer(a).rooms.has(result.roomCode)).toBe(true);
-    expect(roomRepository.find(result.roomCode)?.players).toEqual([{ id: a.id }]);
+    expect(roomRepository.find(result.roomCode)?.players).toEqual([
+      { id: a.id, playerNumber: 1, isReady: false },
+    ]);
   });
   it("B23 参加応答の型・応答が通知より先", async () => {
     const a = await openClient(); const b = await openClient(); const code = await createCode(a);
@@ -95,8 +107,26 @@ describe("RoomSocket (実際の Socket.IO 接続)", () => {
     const response = await new Promise<JoinRoomResponse>((resolve) => b.emit("room:join", { roomCode: code }, (r) => {
       order.push("reply"); resolve(r);
     }));
-    expect(response).toEqual({ success: true, roomCode: code, playerCount: 2 });
-    expect(await notification).toEqual({ roomCode: code, playerCount: 2 });
+    expect(response).toEqual({
+      success: true,
+      roomCode: code,
+      playerCount: 2,
+      playerNumber: 2,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+      peerSessionId: expect.any(String),
+    });
+    expect(await notification).toEqual({
+      roomCode: code,
+      playerCount: 2,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+      peerSessionId: expect.any(String),
+    });
     expect(order).toEqual(["reply", "updated"]);
   });
   it("B24 不正要求に規定エラー・コールバックなしは無視", async () => {
@@ -130,8 +160,17 @@ describe("RoomSocket (実際の Socket.IO 接続)", () => {
     const noticeA = updated(a); const noticeB = updated(b); const outside = vi.fn();
     c.on("room:updated", outside);
     await join(b, code);
-    expect(await noticeA).toEqual({ roomCode: code, playerCount: 2 });
-    expect(await noticeB).toEqual({ roomCode: code, playerCount: 2 });
+    const expectedState = {
+      roomCode: code,
+      playerCount: 2,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+      peerSessionId: expect.any(String),
+    };
+    expect(await noticeA).toEqual(expectedState);
+    expect(await noticeB).toEqual(expectedState);
     expect(await leave(c)).toEqual({ success: true });
     expect(outside).not.toHaveBeenCalled();
     expect(await join(c, code)).toEqual({ success: false, error: "ROOM_FULL" });
@@ -148,7 +187,15 @@ describe("RoomSocket (実際の Socket.IO 接続)", () => {
     await join(b, code); await joinedA; await joinedB;
     const remaining = updated(b); const leaverNotice = vi.fn(); a.on("room:updated", leaverNotice);
     expect(await leave(a)).toEqual({ success: true });
-    expect(await remaining).toEqual({ roomCode: code, playerCount: 1 });
+    expect(await remaining).toEqual({
+      roomCode: code,
+      playerCount: 1,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+      peerSessionId: null,
+    });
     expect(peer(a).rooms.has(code)).toBe(false);
     expect(await leave(a)).toEqual({ success: true });
     expect(leaverNotice).not.toHaveBeenCalled();
@@ -161,9 +208,19 @@ describe("RoomSocket (実際の Socket.IO 接続)", () => {
     await join(b, code); await joinedA; await joinedB;
     const id = a.id!; const remaining = updated(b);
     a.disconnect();
-    expect(await remaining).toEqual({ roomCode: code, playerCount: 1 });
+    expect(await remaining).toEqual({
+      roomCode: code,
+      playerCount: 1,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+      peerSessionId: null,
+    });
     expect(roomRepository.findBySocketId(id)).toBeUndefined();
-    expect(roomRepository.find(code)?.players).toEqual([{ id: b.id }]);
+    expect(roomRepository.find(code)?.players).toEqual([
+      { id: b.id, playerNumber: 2, isReady: false },
+    ]);
     const disconnected = new Promise<void>((resolve) => peer(b).once("disconnect", () => resolve()));
     b.disconnect(); await disconnected;
     expect(roomRepository.exists(code)).toBe(false);
@@ -173,10 +230,21 @@ describe("RoomSocket (実際の Socket.IO 接続)", () => {
     const code = await createCode(a); const other = await createCode(c);
     const outside = vi.fn(); c.on("room:updated", outside);
     const joined = updated(a); await join(b, code); await joined;
-    expect(await create(c)).toEqual({ success: true, roomCode: other, playerCount: 1 });
+    const expectedOther = {
+      success: true,
+      roomCode: other,
+      playerCount: 1,
+      playerNumber: 1,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+      peerSessionId: null,
+    };
+    expect(await create(c)).toEqual(expectedOther);
     expect(outside).not.toHaveBeenCalled();
     const remaining = updated(b); await leave(a); await remaining;
-    expect(await create(c)).toEqual({ success: true, roomCode: other, playerCount: 1 });
+    expect(await create(c)).toEqual(expectedOther);
     expect(outside).not.toHaveBeenCalled();
   });
   it("補足: 想定外エラーを規定の応答に変換", async () => {

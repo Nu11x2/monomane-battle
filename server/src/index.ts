@@ -1,3 +1,4 @@
+import { WebRTCSocket } from "./sockets/WebRTCSocket.js";
 import { createServer } from "node:http";
 import { Server } from "socket.io";
 import type { ClientToServerEvents, ServerToClientEvents } from "../../shared/types.js";
@@ -18,6 +19,9 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
 io.on("connection", (socket) => {
   const roomSocket = new RoomSocket(socket, io);
   roomSocket.register();
+
+  const webRTCSocket = new WebRTCSocket(socket, io);
+  webRTCSocket.register();
 });
 
 httpServer.listen(port, () => {

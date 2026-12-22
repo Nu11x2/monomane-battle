@@ -48,7 +48,13 @@ export class RoomSocket {
     reply(result);
     if (result.success) {
       this.broadcastRoomUpdated({
-        roomCode: result.roomCode, playerCount: result.playerCount,
+        roomCode: result.roomCode,
+        playerCount: result.playerCount,
+        player1Ready: result.player1Ready,
+        player2Ready: result.player2Ready,
+        phase: result.phase,
+        gameId: result.gameId,
+        peerSessionId: result.peerSessionId,
       });
     }
   };

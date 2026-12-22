@@ -4,7 +4,13 @@ import { roomRepository } from "../../src/repositories/RoomRepository.js";
 import { roomService } from "../../src/services/RoomService.js";
 
 // テストのみコード生成を制御し、衝突と先頭0を再現する。
-vi.mock("node:crypto", () => ({ randomInt: vi.fn() }));
+vi.mock("node:crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  return {
+    ...actual,
+    randomInt: vi.fn(),
+  };
+});
 const random = vi.mocked(randomInt as (min: number, max: number) => number);
 const created = new Set<string>();
 
@@ -41,12 +47,27 @@ describe("RoomService", () => {
   });
   it("B09 作成者登録", () => {
     const roomCode = create();
-    expect(roomRepository.find(roomCode)?.players).toEqual([{ id: "A" }]);
+    expect(roomRepository.find(roomCode)?.players).toEqual([
+      { id: "A", playerNumber: 1, isReady: false },
+    ]);
   });
   it("B10 正常参加で2人", () => {
     const roomCode = create();
-    expect(join(roomCode)).toEqual({ success: true, roomCode, playerCount: 2 });
-    expect(roomRepository.find(roomCode)?.players).toEqual([{ id: "A" }, { id: "B" }]);
+    expect(join(roomCode)).toEqual({
+      success: true,
+      roomCode,
+      playerCount: 2,
+      playerNumber: 2,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+      peerSessionId: expect.any(String),
+    });
+    expect(roomRepository.find(roomCode)?.players).toEqual([
+      { id: "A", playerNumber: 1, isReady: false },
+      { id: "B", playerNumber: 2, isReady: false },
+    ]);
   });
   it("B11 部屋なし拒否", () => {
     expect(join("999999")).toEqual({ success: false, error: "ROOM_NOT_FOUND" });
@@ -58,7 +79,17 @@ describe("RoomService", () => {
   });
   it("B13 二重参加なし", () => {
     const roomCode = create(); join(roomCode);
-    expect(join(roomCode)).toEqual({ success: true, roomCode, playerCount: 2 });
+    expect(join(roomCode)).toEqual({
+      success: true,
+      roomCode,
+      playerCount: 2,
+      playerNumber: 2,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+      peerSessionId: expect.any(String),
+    });
     expect(roomRepository.find(roomCode)?.players).toHaveLength(2);
   });
   it("B14 不正入力拒否（所属判定より先に検証）", () => {
@@ -71,8 +102,21 @@ describe("RoomService", () => {
   });
   it("B15 退出で1人", () => {
     const roomCode = create(); join(roomCode);
-    expect(roomService.leaveRoom("A")).toEqual({ roomCode, remaining: { roomCode, playerCount: 1 } });
-    expect(roomRepository.find(roomCode)?.players).toEqual([{ id: "B" }]);
+    expect(roomService.leaveRoom("A")).toEqual({
+      roomCode,
+      remaining: {
+        roomCode,
+        playerCount: 1,
+        player1Ready: false,
+        player2Ready: false,
+        phase: "waiting",
+        gameId: null,
+        peerSessionId: null,
+      },
+    });
+    expect(roomRepository.find(roomCode)?.players).toEqual([
+      { id: "B", playerNumber: 2, isReady: false },
+    ]);
   });
   it("B16 空室削除", () => {
     const roomCode = create();
@@ -81,7 +125,17 @@ describe("RoomService", () => {
   });
   it("B17 再作成で既存部屋", () => {
     const roomCode = create(); join(roomCode);
-    expect(roomService.generateRoom("A")).toEqual({ success: true, roomCode, playerCount: 2 });
+    expect(roomService.generateRoom("A")).toEqual({
+      success: true,
+      roomCode,
+      playerCount: 2,
+      playerNumber: 1,
+      player1Ready: false,
+      player2Ready: false,
+      phase: "waiting",
+      gameId: null,
+      peerSessionId: expect.any(String),
+    });
     expect(random).toHaveBeenCalledTimes(1);
   });
   it("B18 再退出成功", () => {
@@ -95,10 +149,20 @@ describe("RoomService", () => {
   });
   it("B20 切断整理", () => {
     const roomCode = create(); join(roomCode);
-    expect(roomService.disconnectPlayer("A")).toEqual({ roomCode, remaining: { roomCode, playerCount: 1 } });
+    expect(roomService.disconnectPlayer("A")).toEqual({
+      roomCode,
+      remaining: {
+        roomCode,
+        playerCount: 1,
+        player1Ready: false,
+        player2Ready: false,
+        phase: "waiting",
+        gameId: null,
+        peerSessionId: null,
+      },
+    });
     expect(roomRepository.findBySocketId("A")).toBeUndefined();
     expect(roomService.disconnectPlayer("B")).toEqual({ roomCode, remaining: null });
-    expect(roomRepository.exists(roomCode)).toBe(false);
   });
   it("補足: 全コード使用中なら作成失敗", () => {
     vi.spyOn(roomRepository, "size").mockReturnValue(1000000);
